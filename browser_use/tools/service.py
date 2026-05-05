@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import os
+from pathlib import Path
 from typing import Generic, TypeVar
 
 import anyio
@@ -1722,8 +1723,24 @@ You will be given a query and the markdown of a webpage that has been filtered t
 			'Read the complete content of a file. Use this to view file contents before editing or to retrieve data from files. Supports text files (txt, md, json, csv, jsonl), documents (pdf, docx), and images (jpg, png).'
 		)
 		async def read_file(file_name: str, available_file_paths: list[str], file_system: FileSystem):
-			if available_file_paths and file_name in available_file_paths:
-				structured_result = await file_system.read_file_structured(file_name, external_file=True)
+			external_path: str | None = None
+			if available_file_paths:
+				try:
+					requested = Path(file_name).expanduser().resolve(strict=False)
+				except OSError:
+					requested = None
+				if requested is not None:
+					allowed_resolved: set[Path] = set()
+					for p in available_file_paths:
+						try:
+							allowed_resolved.add(Path(p).expanduser().resolve(strict=False))
+						except OSError:
+							continue
+					if requested in allowed_resolved:
+						external_path = str(requested)
+
+			if external_path is not None:
+				structured_result = await file_system.read_file_structured(external_path, external_file=True)
 			else:
 				structured_result = await file_system.read_file_structured(file_name)
 

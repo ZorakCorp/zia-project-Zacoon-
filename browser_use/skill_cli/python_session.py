@@ -1,4 +1,8 @@
-"""Jupyter-like persistent Python execution for browser-use CLI."""
+"""Jupyter-like persistent Python execution for browser-use CLI.
+
+Security: this session uses eval/exec with a shared namespace (including ``os``).
+Code run here has the privileges of the local process—only run trusted input in trusted environments.
+"""
 
 import asyncio
 import io

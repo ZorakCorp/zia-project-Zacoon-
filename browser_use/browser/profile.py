@@ -1,10 +1,12 @@
 import os
+import shutil
 import sys
 import tempfile
+import zipfile
 from collections.abc import Iterable
 from enum import Enum
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlparse
 
@@ -13,6 +15,32 @@ from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field,
 from browser_use.browser.cloud.views import CloudBrowserParams
 from browser_use.config import CONFIG
 from browser_use.utils import _log_pretty_path, logger
+
+
+def _safe_zip_extractall(zip_ref: zipfile.ZipFile, dest_dir: Path) -> None:
+	"""Extract all members under dest_dir, rejecting Zip Slip / path traversal entries.
+
+	Raises:
+		ValueError: If an archive member resolves outside ``dest_dir`` or uses unsafe path parts.
+	"""
+	dest_root = dest_dir.resolve()
+	for info in zip_ref.infolist():
+		member = PurePosixPath(info.filename)
+		if member.is_absolute() or any(p == '..' for p in member.parts):
+			raise ValueError(f'Unsafe path in archive: {info.filename!r}')
+		target_path = (dest_root / str(member)).resolve()
+		try:
+			target_path.relative_to(dest_root)
+		except ValueError as e:
+			raise ValueError(f'Zip slip blocked for entry {info.filename!r}') from e
+
+		if info.is_dir():
+			target_path.mkdir(parents=True, exist_ok=True)
+			continue
+
+		target_path.parent.mkdir(parents=True, exist_ok=True)
+		with zip_ref.open(info, 'r') as src, open(target_path, 'wb') as dst:
+			shutil.copyfileobj(src, dst)
 
 
 def _get_enable_default_extensions_default() -> bool:
@@ -1150,21 +1178,19 @@ async function initialize(checkInitialized, magic) {{
 		import urllib.request
 
 		try:
-			with urllib.request.urlopen(url) as response:
+			# Bounded timeout avoids indefinite hangs on bad networks / captive portals.
+			with urllib.request.urlopen(url, timeout=180) as response:
 				with open(output_path, 'wb') as f:
 					f.write(response.read())
 		except Exception as e:
-			raise Exception(f'Failed to download extension: {e}')
+			raise Exception(f'Failed to download extension: {e}') from e
 
 	def _extract_extension(self, crx_path: Path, extract_dir: Path) -> None:
 		"""Extract .crx file to directory."""
 		import os
-		import zipfile
 
 		# Remove existing directory
 		if extract_dir.exists():
-			import shutil
-
 			shutil.rmtree(extract_dir)
 
 		extract_dir.mkdir(parents=True, exist_ok=True)
@@ -1172,7 +1198,7 @@ async function initialize(checkInitialized, magic) {{
 		try:
 			# CRX files are ZIP files with a header, try to extract as ZIP
 			with zipfile.ZipFile(crx_path, 'r') as zip_ref:
-				zip_ref.extractall(extract_dir)
+				_safe_zip_extractall(zip_ref, extract_dir)
 
 			# Verify manifest exists
 			if not (extract_dir / 'manifest.json').exists():
@@ -1206,7 +1232,7 @@ async function initialize(checkInitialized, magic) {{
 				temp_zip.flush()
 
 				with zipfile.ZipFile(temp_zip.name, 'r') as zip_ref:
-					zip_ref.extractall(extract_dir)
+					_safe_zip_extractall(zip_ref, extract_dir)
 
 				os.unlink(temp_zip.name)
 
