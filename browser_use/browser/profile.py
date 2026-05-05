@@ -590,6 +590,10 @@ class BrowserProfile(BrowserConnectArgs, BrowserLaunchPersistentContextArgs, Bro
 		default=False,
 		description='Block navigation to URLs containing IP addresses (both IPv4 and IPv6). When True, blocks all IP-based URLs including localhost and private networks.',
 	)
+	allow_inline_content_urls: bool = Field(
+		default=False,
+		description='When allowed_domains is set, allow data: and blob: URLs only if True. Default False closes an allowlist bypass (inline URLs have no hostname). Ignored when no allowlist.',
+	)
 	keep_alive: bool | None = Field(default=None, description='Keep browser alive after agent run.')
 
 	# --- Proxy settings ---
@@ -698,6 +702,31 @@ class BrowserProfile(BrowserConnectArgs, BrowserLaunchPersistentContextArgs, Bro
 
 	def __str__(self) -> str:
 		return 'BrowserProfile'
+
+	@classmethod
+	def high_assurance(
+		cls,
+		*,
+		allowed_domains: list[str] | set[str] | None = None,
+		**kwargs: Any,
+	) -> Self:
+		"""Construct a profile with stricter defensive defaults for regulated / air-gapped style use.
+
+		Sets block_ip_addresses, disables inline data/blob bypass with allowlists, reduces iframe attack surface,
+		and skips auto-downloaded extensions unless overridden. Does not disable Chromium security features.
+
+		Telemetry is separate: set environment variable ANONYMIZED_TELEMETRY=false to disable product telemetry.
+		"""
+		merged: dict[str, Any] = {
+			'block_ip_addresses': True,
+			'allow_inline_content_urls': False,
+			'cross_origin_iframes': False,
+			'enable_default_extensions': False,
+		}
+		if allowed_domains is not None:
+			merged['allowed_domains'] = allowed_domains
+		merged.update(kwargs)
+		return cls(**merged)
 
 	@field_validator('allowed_domains', 'prohibited_domains', mode='after')
 	@classmethod

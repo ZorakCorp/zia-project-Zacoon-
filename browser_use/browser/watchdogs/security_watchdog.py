@@ -178,8 +178,10 @@ class SecurityWatchdog(BaseWatchdog):
 			# Invalid URL
 			return False
 
-		# Allow data: and blob: URLs (they don't have hostnames)
-		if parsed.scheme in ['data', 'blob']:
+		# data: / blob: have no host; with an allowlist they would otherwise bypass hostname checks
+		if parsed.scheme in ('data', 'blob'):
+			if self.browser_session.browser_profile.allowed_domains:
+				return self.browser_session.browser_profile.allow_inline_content_urls
 			return True
 
 		# Get the actual host (domain)
@@ -231,6 +233,33 @@ class SecurityWatchdog(BaseWatchdog):
 
 		return True
 
+	def _full_url_pattern_matches(self, url: str, pattern: str) -> bool:
+		"""Match scheme://host[/path] patterns without prefix attacks (e.g. example.com vs example.com.evil.com)."""
+		from urllib.parse import urlparse
+
+		try:
+			pu = urlparse(url)
+			pp = urlparse(pattern)
+		except Exception:
+			return False
+		if not pp.scheme or pp.hostname is None:
+			return False
+		if pu.hostname is None:
+			return False
+		if pu.scheme.lower() != pp.scheme.lower():
+			return False
+		if pu.hostname.lower() != pp.hostname.lower():
+			return False
+		if pp.port is not None and pu.port != pp.port:
+			return False
+		pat_path = pp.path or ''
+		if pat_path in ('', '/'):
+			return True
+		url_path = pu.path or ''
+		if url_path == pat_path:
+			return True
+		return url_path.startswith(pat_path + '/') or (pat_path.endswith('/') and url_path.startswith(pat_path))
+
 	def _is_url_match(self, url: str, host: str, scheme: str, pattern: str) -> bool:
 		"""Check if a URL matches a pattern."""
 
@@ -264,8 +293,7 @@ class SecurityWatchdog(BaseWatchdog):
 		else:
 			# Exact match
 			if '://' in pattern:
-				# Full URL pattern
-				if url.startswith(pattern):
+				if self._full_url_pattern_matches(url, pattern):
 					return True
 			else:
 				# Domain-only pattern (case-insensitive comparison)

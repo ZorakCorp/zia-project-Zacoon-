@@ -26,6 +26,52 @@ class TestUrlAllowlistSecurity:
 		# Make sure legitimate auth credentials still work
 		assert watchdog._is_url_allowed('https://user:password@example.com') is True
 
+	def test_full_url_prefix_attack_not_allowed(self):
+		"""https://example.com must not match https://example.com.evil.com via string prefix."""
+		from bubus import EventBus
+
+		from browser_use.browser.watchdogs.security_watchdog import SecurityWatchdog
+
+		browser_profile = BrowserProfile(allowed_domains=['https://example.com'], headless=True, user_data_dir=None)
+		browser_session = BrowserSession(browser_profile=browser_profile)
+		watchdog = SecurityWatchdog(browser_session=browser_session, event_bus=EventBus())
+
+		assert watchdog._is_url_allowed('https://example.com/') is True
+		assert watchdog._is_url_allowed('https://example.com/path') is True
+		assert watchdog._is_url_allowed('https://example.com.evil.com/') is False
+		assert watchdog._is_url_allowed('https://completely.other/') is False
+
+	def test_data_url_not_bypassing_allowlist_by_default(self):
+		"""data: URLs must not bypass allowed_domains unless allow_inline_content_urls is set."""
+		from bubus import EventBus
+
+		from browser_use.browser.watchdogs.security_watchdog import SecurityWatchdog
+
+		browser_profile = BrowserProfile(allowed_domains=['example.com'], headless=True, user_data_dir=None)
+		browser_session = BrowserSession(browser_profile=browser_profile)
+		watchdog = SecurityWatchdog(browser_session=browser_session, event_bus=EventBus())
+
+		assert watchdog._is_url_allowed('data:text/html,<p>x</p>') is False
+
+		browser_profile2 = BrowserProfile(
+			allowed_domains=['example.com'], allow_inline_content_urls=True, headless=True, user_data_dir=None
+		)
+		browser_session2 = BrowserSession(browser_profile=browser_profile2)
+		watchdog2 = SecurityWatchdog(browser_session=browser_session2, event_bus=EventBus())
+		assert watchdog2._is_url_allowed('data:text/html,<p>x</p>') is True
+
+	def test_high_assurance_profile_defaults(self):
+		hp = BrowserProfile.high_assurance(allowed_domains=['example.com'], headless=True, user_data_dir=None)
+		assert hp.block_ip_addresses is True
+		assert hp.allow_inline_content_urls is False
+		assert hp.cross_origin_iframes is False
+		assert hp.enable_default_extensions is False
+		# Explicit kwargs override factory defaults
+		over = BrowserProfile.high_assurance(
+			allowed_domains=['example.com'], enable_default_extensions=True, headless=True, user_data_dir=None
+		)
+		assert over.enable_default_extensions is True
+
 	def test_glob_pattern_matching(self):
 		"""Test that glob patterns in allowed_domains work correctly."""
 		from bubus import EventBus
